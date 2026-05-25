@@ -1,0 +1,38 @@
+{
+  "name": "@automark/sdk",
+  "version": "0.1.0",
+  "description": "TypeScript SDK for interacting with Automark vaults on Sui. Builds PTBs and reads on-chain state. Does not custody keys or submit transactions — wallets/apps do that.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "sui",
+    "automark",
+    "vault",
+    "defi",
+    "predict",
+    "ptb"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./vault": "./src/vault.ts",
+    "./permissions": "./src/permissions.ts",
+    "./errors": "./src/errors.ts",
+    "./types": "./src/types.ts"
+  },
+  "types": "./src/index.ts",
+  "files": [
+    "src",
+    "README.md",
+    "LLM.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@mysten/sui": "^1.30.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.41",
+    "typescript": "^5.7.2"
+  }
+}
