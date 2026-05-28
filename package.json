@@ -14,10 +14,15 @@
   ],
   "exports": {
     ".": "./src/index.ts",
-    "./vault": "./src/vault.ts",
-    "./permissions": "./src/permissions.ts",
+    "./duration": "./src/duration.ts",
     "./errors": "./src/errors.ts",
-    "./types": "./src/types.ts"
+    "./market": "./src/market.ts",
+    "./math": "./src/math.ts",
+    "./network": "./src/network.ts",
+    "./oracle": "./src/oracle.ts",
+    "./permissions": "./src/permissions.ts",
+    "./types": "./src/types.ts",
+    "./vault": "./src/vault.ts"
   },
   "types": "./src/index.ts",
   "files": [
@@ -26,13 +31,15 @@
     "LLM.md"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test src/__tests__/*.test.ts"
   },
   "peerDependencies": {
     "@mysten/sui": "^1.30.0"
   },
   "devDependencies": {
     "@types/node": "^20.19.41",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "tsx": "^4.19.0"
   }
 }

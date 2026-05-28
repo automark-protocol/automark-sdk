@@ -12,6 +12,11 @@ This file is structured for AI coding assistants. It catalogues every public sym
 - **Subpath exports**:
   - `@automark/sdk` — barrel (re-exports everything below)
   - `@automark/sdk/vault` — `Vault` class + creation types
+  - `@automark/sdk/market` — `Market` class (builder-facing wrapper over Oracle)
+  - `@automark/sdk/oracle` — `Oracle` class (lower-level Predict vocabulary)
+  - `@automark/sdk/duration` — `seconds`, `minutes`, `hours`, `days` helpers
+  - `@automark/sdk/math` — `usdFromRaw`, `usdToRaw`, `bigintMin/Max/Clamp`, `USD_SCALE_RAW`
+  - `@automark/sdk/network` — `getNetworkConfig`, default RPC + predict-server URLs
   - `@automark/sdk/permissions` — permission bits + helpers
   - `@automark/sdk/errors` — Move-abort parser + code map
   - `@automark/sdk/types` — `VaultState`, `MarketKey`, `RangeKey`, etc
@@ -29,6 +34,7 @@ Tree-shaking is significantly better via subpath imports.
 5. **Strikes are scaled 1e9.** Quantity is raw (no implicit decimals). Currency quantities are raw (e.g. dUSDC × 1e6).
 6. **Trade ops (`mintBinary`/`mintRange`) call into a strategy template package**, not directly into the vault. You need `strategyPackageId` + `strategyModule` (the latter defaults to `"strategy"`). You can derive them from `vault.parseStrategyType()`.
 7. **PM custody is a 2-step convention**: `pmDeposit` → `mint*` in the same PTB; `redeem*` → `pmWithdraw` in the closing PTB. Otherwise capital sits idle in the PredictManager and falls out of NAV.
+8. **`Market` and `Oracle` describe the same thing in two vocabularies.** `Oracle` matches the Move/Predict naming. `Market` is a wrapper with builder-facing strike helpers (`strikeNear`, `strikeAbove`, etc.). Pick whichever feels right for your layer — both can drive `mintBinary`/`mintRange`.
 
 ---
 
@@ -83,7 +89,10 @@ Re-reads on-chain state and mutates the instance in place. Use after a tx that t
 | `trackedMarketKeys` | `MarketKey[]` | Open binary positions |
 | `trackedRangeKeys` | `RangeKey[]` | Open range positions |
 | `navParams` | `NavParams` | Intervals/cooldowns |
+| `riskParams` | `RiskParamsState` | Caps (max position bps, exposure, drawdown, share concentration) |
+| `feeParams` | `FeeParamsState` | Performance/management/entry/exit fees + platform split |
 | `uniqueOracleIds` | `string[]` | Deduplicated + sorted, derived from tracked_*_keys |
+| `isFrozen` | `boolean` | `paused || strategyPaused` |
 
 ---
 
@@ -205,6 +214,209 @@ Returns null on unexpected shape.
 
 ---
 
+## API — `@automark/sdk/market`
+
+`Market` is the **builder-facing** wrapper over `Oracle`. Same underlying object, vocabulary tuned for strategy authors who think in markets/strikes/forwards rather than Predict object IDs.
+
+### Static constructors
+
+#### `Market.find(opts: MarketFindOpts) → Promise<Market>`
+Find a single market by asset + expiry filter. Throws if no candidate matches.
+
+```ts
+const btc = await Market.find({
+  asset: "BTC",
+  expiryAfterMs: Date.now() + 5 * 60 * 1000,
+  client: suiClient,
+});
+```
+
+`MarketFindOpts` extends `OracleFindOpts` and adds `client?: SuiClient` + `predictPackageId?: string` — both optional, but `client` is needed if you plan to call `.price()` later. Store it on the Market via `find/list/byId` so `.price()` can reuse it.
+
+#### `Market.list(opts?: MarketListOpts) → Promise<Market[]>`
+List all active markets, optionally filtered by asset. Sorted ascending by expiry.
+
+#### `Market.byId(id, opts?: MarketByIdOpts) → Promise<Market | null>`
+Look up by oracle id. Returns null if not found in the active set.
+
+### Instance properties (readonly)
+
+| Property | Type | Notes |
+|---|---|---|
+| `id` | `string` | Oracle object ID — pass directly to `mintBinary`/`mintRange` |
+| `asset` | `string` | E.g. "BTC", "ETH" |
+| `expiresAtMs` | `number` | Unix ms epoch |
+| `minStrike` | `bigint` | Lowest valid strike on this market's grid |
+| `tickSize` | `bigint` | Spacing between adjacent strikes |
+| `status` | `string` | "active" while open, "settled" after settle |
+| `activatedAtMs` | `number \| null` | When it transitioned from pending to active |
+| `maxStrike` | `bigint` | `minStrike + tickSize × 100_000` (computed getter) |
+
+### Instance methods
+
+#### `market.price(opts?: MarketPriceOpts) → Promise<MarketPrice>`
+Live spot / forward / SVI sigma via on-chain DevInspect. ~200-400ms typical, gasless. Requires a `SuiClient` (passed at `find/list/byId` time, or via `opts.client`).
+
+```ts
+const p = await btc.price();
+// MarketPrice: { spotUsd, forwardUsd, spotRaw, forwardRaw, sviSigmaRaw, atMs }
+```
+
+#### `market.strikeNear(target: bigint | number) → bigint`
+Snap a target price to the nearest strike on this market's grid. Accepts USD (`67_500`) or raw u64 (`67_500_000_000_000n`). Clamps to `[minStrike, maxStrike]`.
+
+#### `market.strikeAbove(reference, { pctBps }) → bigint`
+Strike at `reference × (1 + pctBps/10_000)`, snapped to grid. `pctBps` in basis points (300 = 3%).
+
+#### `market.strikeBelow(reference, { pctBps }) → bigint`
+Strike at `reference × (1 − pctBps/10_000)`, snapped to grid.
+
+#### `market.strikeAtSigma(snap, { k, direction, atMs? }) → bigint`
+Strike at `forward ± k × σ × √T`, snapped to grid. `snap` has `forwardRaw` + `sviSigmaRaw` (from `price()`). Falls back to ATM when T ≤ 0 or σ = 0. `atMs` defaults to `Date.now()`; pass explicitly in plugin ticks for deterministic logic.
+
+```ts
+const p = await btc.price();
+const upper = btc.strikeAtSigma(p, { k: 1, direction: "up",   atMs: ctx.now });
+const lower = btc.strikeAtSigma(p, { k: 1, direction: "down", atMs: ctx.now });
+```
+
+---
+
+## API — `@automark/sdk/oracle`
+
+`Oracle` is the lower-level wrapper using Predict/Move vocabulary. Use it when you want oracle-level concepts (status, activation, settlement) without the strike-helper sugar. Internally, `Market` delegates to `Oracle`.
+
+### Static methods
+
+#### `Oracle.listActive(opts?: OracleListOpts) → Promise<OracleSummary[]>`
+All oracles with `status === "active"`, optionally filtered by asset + time. Sorted by expiry ascending.
+
+```ts
+const opts: OracleListOpts = {
+  asset: "BTC",                                  // case-insensitive
+  expiryAfterMs: Date.now() + 5 * 60 * 1000,    // optional floor
+  expiringWithinMs: 7 * 24 * 3600 * 1000,       // optional ceiling (mutex w/ expiringBetweenMs)
+  expiringBetweenMs: [from, to],                // optional absolute range (mutex w/ expiringWithinMs)
+  network: "testnet",                            // default; resolves predictServerUrl
+  predictServerUrl: "https://...",               // override
+  signal: ctrl.signal,                           // optional AbortSignal
+};
+```
+
+**Throws** on invalid filter combinations (both `expiringWithinMs` + `expiringBetweenMs`, `expiringWithinMs ≤ 0`, `expiringBetweenMs[0] >= expiringBetweenMs[1]`).
+
+#### `Oracle.findActive(opts: OracleFindOpts) → Promise<OracleSummary>`
+Single oracle by `asset` + filters. Throws if no candidate matches.
+
+`OracleFindOpts` extends `OracleListOpts` and adds `pick?: "nearest" | "furthest"` (default `"nearest"`).
+
+#### `Oracle.getById(id: string, opts?: OracleFetchBase) → Promise<OracleSummary | null>`
+Look up by oracle ID (case-insensitive). Returns null if not in the active set.
+
+#### `Oracle.getSnapshot(opts: OracleSnapshotOpts) → Promise<OracleSnapshot>`
+Live spot / forward / SVI sigma via on-chain DevInspect. Requires `id` + `client` + `predictPackageId` (or `network`).
+
+### Types
+
+```ts
+interface OracleSummary {
+  id: string;
+  predictId: string;
+  asset: string;
+  expiresAtMs: number;
+  status: "active" | "settled" | string;
+  activatedAtMs: number | null;
+  minStrike: bigint;
+  tickSize: bigint;
+}
+
+interface OracleSnapshot {
+  id: string;
+  spotUsd: number;       // 4-decimal display
+  forwardUsd: number;    // SVI center
+  spotRaw: bigint;       // u64 scale 1e9
+  forwardRaw: bigint;
+  sviSigmaRaw: bigint;   // u64 scale 1e9; for sigma × sqrt(T) math
+  atMs: number;
+}
+```
+
+---
+
+## API — `@automark/sdk/duration`
+
+```ts
+export function seconds(n: number): number;   // n * 1_000
+export function minutes(n: number): number;   // n * 60_000
+export function hours(n: number): number;     // n * 3_600_000
+export function days(n: number): number;      // n * 86_400_000
+```
+
+Plain ms math, but reads as intent. Accepts fractions (`seconds(0.5) === 500`).
+
+Common use:
+
+```ts
+await Market.list({ asset: "BTC", expiringWithinMs: days(7), client });
+await ctx.state.setWithTTL("ban", 1, hours(2));
+```
+
+---
+
+## API — `@automark/sdk/math`
+
+```ts
+export const USD_SCALE_RAW = 1_000_000_000n;   // 1 USD in u64 scale
+
+export function bigintMin(a: bigint, b: bigint): bigint;
+export function bigintMax(a: bigint, b: bigint): bigint;
+export function bigintClamp(value: bigint, min: bigint, max: bigint): bigint;  // throws if min > max
+
+export function usdFromRaw(raw: bigint): number;    // 4-decimal precision; for display only
+export function usdToRaw(usd: number): bigint;      // safe for ≤9 fractional digits
+```
+
+`bigintClamp` throws on `min > max` instead of silently swapping or returning — a swapped pair is almost always a bug.
+
+`usdFromRaw` is for display: round-tripping `usdFromRaw → usdToRaw` will lose precision past 4 decimals.
+
+---
+
+## API — `@automark/sdk/network`
+
+```ts
+export type SuiNetwork = "testnet" | "mainnet" | "devnet";
+
+export interface NetworkConfig {
+  vaultPackageId: string;
+  predictPackageId: string;
+  predictObjectId: string;
+  quoteType: string;          // e.g. dUSDC type on testnet
+  platformTreasury: string;
+}
+
+export const NETWORK_CONFIG: Record<SuiNetwork, NetworkConfig | null>;
+export const DEFAULT_RPC_URLS: Record<SuiNetwork, string>;
+export const DEFAULT_PREDICT_SERVER_URLS: Record<SuiNetwork, string | null>;
+
+export function getNetworkConfig(network: SuiNetwork): NetworkConfig;       // throws if not configured
+export function getDefaultRpcUrl(network: SuiNetwork): string;
+export function getDefaultPredictServerUrl(network: SuiNetwork): string;    // throws if not published upstream
+```
+
+Testnet is fully configured today. Mainnet/devnet entries return `null` from `NETWORK_CONFIG` and throw from `getNetworkConfig` until published.
+
+Usage:
+
+```ts
+import { getNetworkConfig } from "@automark/sdk/network";
+
+const cfg = getNetworkConfig("testnet");
+// cfg.predictPackageId, cfg.predictObjectId, cfg.quoteType, ...
+```
+
+---
+
 ## API — `@automark/sdk/permissions`
 
 ```ts
@@ -298,6 +510,8 @@ export interface VaultState {
   tracked_market_keys: MarketKey[];
   tracked_range_keys: RangeKey[];
   nav_params: NavParams;
+  risk_params: RiskParamsState;
+  fee_params: FeeParamsState;
   raw_fields: unknown;
 }
 
@@ -322,6 +536,22 @@ export interface NavParams {
   withdrawal_cooldown_seconds: bigint;
 }
 
+// On-chain state caps (set at construction, mutable via governance upgrade).
+export interface RiskParamsState {
+  max_position_bps: bigint;
+  max_aggregate_exposure_bps: bigint;
+  max_drawdown_bps: bigint;
+  max_share_concentration_bps: bigint;
+}
+
+export interface FeeParamsState {
+  performance_fee_bps: bigint;
+  management_fee_bps_annual: bigint;
+  entry_fee_bps: bigint;
+  exit_fee_bps: bigint;
+  platform_split_bps: bigint;
+}
+
 export interface PMPositionSummary {
   oracle_id: string;
   strike: bigint;
@@ -341,7 +571,7 @@ export interface OracleState {
   expiry: bigint;
 }
 
-// SDK input shapes
+// SDK input shapes (camelCase variants used at Vault.create time)
 export interface RiskParams {
   maxPositionBps: number;
   maxAggregateExposureBps: number;
@@ -385,6 +615,22 @@ await wallet.signAndExecuteTransaction({ transaction: tx });
 await vault.refresh({ suiClient }); // sync state for next read
 ```
 
+### Discover market + size strike by sigma
+
+```ts
+import { Market, days } from "@automark/sdk";
+
+const btc = await Market.find({
+  asset: "BTC",
+  expiringWithinMs: days(7),
+  client: suiClient,
+});
+
+const p = await btc.price();
+const upper = btc.strikeAtSigma(p, { k: 1, direction: "up", atMs: Date.now() });
+// upper is now snapped to the on-chain grid and ready for mintBinary
+```
+
 ### Multi-oracle NAV refresh with cap awareness
 
 ```ts
@@ -417,7 +663,7 @@ return {
   navPerShare: Number(vault.navPerShare) / 1e9,
   totalShares: Number(vault.totalShares) / 1e6,
   permissions: perms,
-  paused: vault.paused || vault.strategyPaused,
+  paused: vault.isFrozen,
 };
 ```
 
@@ -429,10 +675,9 @@ return {
 - **No separate `Strategy` class.** Operator-facing trade ops (`mintBinary`/`mintRange`/`pmDeposit`/`pmWithdraw`) live as instance methods on `Vault`.
 - **No `replace_strategy` / governance helpers.**
 - **No React hooks.** Wrap `Vault.fetch` in your own `useQuery` / `useEffect`.
-- **No HTTP client.** Indexer / REST data is out of scope.
 - **No keeper scheduler.** Use `vault.rawState` + your own scheduler to drive `process_pending_*`.
 - **No tx signing.** Pass the `Transaction` to a wallet adapter (`@mysten/dapp-kit`, Suiet, Slush, etc).
-- **No `devInspect` helpers.** Use `suiClient.devInspectTransactionBlock` directly.
+- **No batch reads.** `Vault.fetchMany` is on the roadmap — for now, `Promise.all([fetch(a), fetch(b), ...])`.
 
 ---
 
@@ -441,10 +686,16 @@ return {
 | Asks for | Suggest |
 |---|---|
 | "Show me vault TVL / shares / pause" | `Vault.fetch` + getters (`nav`, `totalShares`, `paused`) |
-| "Place a trade" | `Vault.fetch` + `pmDeposit` + `mintBinary`/`mintRange` in one PTB |
+| "Find a BTC market expiring next week" | `Market.find({ asset: "BTC", expiringWithinMs: days(7), client })` |
+| "Get live spot/forward of a market" | `await market.price()` (needs client passed earlier or here) |
+| "Sane strike, x% above forward" | `market.strikeAbove(p.forwardRaw, { pctBps: 300 })` |
+| "Sane strike, k-sigma away" | `market.strikeAtSigma(p, { k: 1, direction: "up", atMs: ctx.now })` |
+| "Place a trade" | `Vault.fetch` + `Market.find` + `pmDeposit` + `mintBinary`/`mintRange` in one PTB |
 | "Settle accumulated fees" | `vault.crystallizeFees(tx, { refs })` or `Vault.crystallizeFeesTx(...)` for a standalone tx |
 | "Refresh NAV" | `vault.refreshNavSnapshot(tx, { refs })` — auto-handles both paths |
 | "Deploy a new vault" | Sequence: `publishShareTokenTx` → `finalizeShareRegistrationTx` → `publishStrategyTx` (if separate) → `create` |
 | "Parse this tx error" | `parseMoveAbort(err)` — returns `{ code, name, raw }` or null |
 | "Check whether the strategy can do X" | `hasPermission(vault.strategyPermissions, PERMISSIONS.X)` |
 | "Show oracle dependencies for NAV refresh" | `vault.uniqueOracleIds` |
+| "Convert raw u64 strike to USD for display" | `usdFromRaw(strikeRaw)` |
+| "Get the testnet predict-server URL" | `getDefaultPredictServerUrl("testnet")` |

@@ -1,16 +1,11 @@
-// Strategy permission bits — mirror the on-chain PERMISSION_* constants.
-// Each bit authorizes a specific operation that a strategy module may invoke
-// against the vault.
+// Strategy permission bits — mirror the PERMISSION_* constants in vault.move.
+// Each bit authorizes a specific operation via execute_predict_*.
 //
 // Typical usage:
-//   import { PERMISSIONS, combinePermissions } from "@automark/sdk/permissions";
-//   const perms = combinePermissions(
-//     PERMISSIONS.MINT_BINARY,
-//     PERMISSIONS.REDEEM_BINARY,
-//     PERMISSIONS.PM_DEPOSIT,
-//   );
+//   import { PERMISSIONS } from "@automark/sdk/permissions";
+//   const perms = PERMISSIONS.MINT_BINARY | PERMISSIONS.REDEEM_BINARY | PERMISSIONS.PM_DEPOSIT;
 //
-// Validate arbitrary bit sets with: (perms & PERMISSIONS_WHITELIST) === perms
+// Validate arbitrary bits with: (perms & PERMISSIONS_WHITELIST) === perms
 
 export const PERMISSIONS = {
   MINT_BINARY:    1 << 0, // 1

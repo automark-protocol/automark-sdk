@@ -1,5 +1,7 @@
-// Maps vault Move-abort codes to named constants.
+// Mapping of vault.move abort codes to named constants.
 // The SDK exposes codes + technical names; apps own their i18n.
+//
+// Mirrors the E_* constants in packages/contracts/vault_primitive/sources/vault.move.
 
 export const VAULT_ERROR_CODES = {
   E_VAULT_PAUSED: 1,
@@ -42,9 +44,9 @@ const ABORT_RE = /MoveAbort\([^)]*\),\s*(\d+)\b/;
 const SIMPLE_ABORT_RE = /,\s*(\d+)\s*\)/;
 
 /**
- * Extracts the abort_code from a MoveAbort message. Returns null on no match.
+ * Extract the abort_code from a MoveAbort message. Returns null when no match.
  *
- * Typical wallet-kit format:
+ * Typical dapp-kit format:
  *   "MoveAbort(MoveLocation { ..., function_name: Some(\"...\") }, 9)"
  * The trailing number is the abort_code.
  */
@@ -58,7 +60,7 @@ export function parseMoveAbortCode(message: string): number | null {
 
 /**
  * Returns the constant name (e.g. "E_VAULT_PAUSED") for a known abort code,
- * or null when the code does not match any mapped error.
+ * or null if the code does not match any mapped error.
  */
 export function getErrorName(code: number): VaultErrorName | null {
   return CODE_TO_NAME[code] ?? null;
@@ -71,9 +73,8 @@ export interface MoveAbortInfo {
 }
 
 /**
- * Parses a transaction error. Returns structured info for a MoveAbort, or
- * null when it is not one (RPC failure, user reject, network — those are the
- * app's concern).
+ * Parse a tx error — returns structured info for a MoveAbort, or null when it
+ * is not one (RPC failure, user reject, network, etc — the app handles those).
  */
 export function parseMoveAbort(err: unknown): MoveAbortInfo | null {
   if (!err) return null;

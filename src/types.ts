@@ -1,4 +1,8 @@
-// Public type exports for SDK consumers.
+// Public type surface for the SDK: re-exports of the on-chain shapes plus
+// SDK-specific input types used by methods on the Vault class.
+//
+// Apps consuming the SDK import types from here (or via the `@automark/sdk/types`
+// subpath).
 
 export type {
   VaultState,
@@ -9,7 +13,9 @@ export type {
   OracleState,
 } from "./internal/onchain-types";
 
-// SDK-specific input types used by Vault methods.
+// ─────────────────────────────────────────────────────────────────────────────
+// SDK-specific types — used by methods on the Vault class.
+// ─────────────────────────────────────────────────────────────────────────────
 
 export interface RiskParams {
   maxPositionBps: number;
