@@ -691,9 +691,9 @@ export class Vault {
   get trackedMarketKeys(): MarketKey[] { return this.state.tracked_market_keys; }
   get trackedRangeKeys(): RangeKey[] { return this.state.tracked_range_keys; }
   get navParams(): NavParams { return this.state.nav_params; }
-  /** Anti-rug caps imutáveis (governance pode propor mudança com timelock). */
+  /** Immutable anti-rug caps (governance can propose a change with a timelock). */
   get riskParams(): RiskParamsState { return this.state.risk_params; }
-  /** Fee schedule + platform split. Mudanças via governance só em direção favorável ao LP. */
+  /** Fee schedule + platform split. Changes via governance only in an LP-favorable direction. */
   get feeParams(): FeeParamsState { return this.state.fee_params; }
 
   /**

@@ -22,7 +22,7 @@ const addr = (hex: string): string => "0x" + hex.padStart(64, "0");
 
 const VAULT_PKG = addr("beef");
 const VAULT_ID = addr("aa11");
-const SHARE_TYPE = `${addr("feed")}::vault001_share::VAULT001_SHARE`;
+const SHARE_TYPE = `${addr("feed")}::acme_volatility_fund_share::ACME_VOLATILITY_FUND_SHARE`;
 const QUOTE_TYPE = `${addr("dead")}::dusdc::DUSDC`;
 const PREDICT_PKG = addr("c0ffee");
 const PREDICT_OBJ = addr("c1");

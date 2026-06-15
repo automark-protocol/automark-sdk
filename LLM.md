@@ -92,7 +92,18 @@ Re-reads on-chain state and mutates the instance in place. Use after a tx that t
 | `riskParams` | `RiskParamsState` | Caps (max position bps, exposure, drawdown, share concentration) |
 | `feeParams` | `FeeParamsState` | Performance/management/entry/exit fees + platform split |
 | `uniqueOracleIds` | `string[]` | Deduplicated + sorted, derived from tracked_*_keys |
-| `isFrozen` | `boolean` | `paused || strategyPaused` |
+
+### Computed getters (derived — no extra RPC)
+
+| Getter | Type | Notes |
+|---|---|---|
+| `isFrozen` | `boolean` | `paused \|\| strategyPaused` |
+| `maxSinglePosition` | `bigint` | `nav × max_position_bps / 10_000` — cap for one new position |
+| `maxAggregateExposure` | `bigint` | `nav × max_aggregate_exposure_bps / 10_000` — total exposure cap |
+| `exposureHeadroom` | `bigint` | `maxAggregateExposure − aggregateExposure`, clamped to `>= 0n`. Size new positions against this |
+| `openPositionsCount` | `number` | Count of open positions (binary + range) |
+| `canMintBinary` / `canRedeemBinary` / `canMintRange` / `canRedeemRange` / `canSupplyPlp` / `canWithdrawPlp` / `canPmDeposit` / `canPmWithdraw` | `boolean` | Per-permission convenience checks against `strategyPermissions` |
+| `grantedPermissions` | `PermissionName[]` | Decomposed list of the strategy's permission bits |
 
 ---
 

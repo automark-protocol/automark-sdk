@@ -26,8 +26,8 @@ function makeResponseWithEvents(
 }
 
 const SHARE_PKG = "0xfeed0000000000000000000000000000000000000000000000000000000000aa";
-const STRUCT_NAME = "VAULT001_SHARE";
-const MODULE_NAME = "vault001_share";
+const STRUCT_NAME = "ACME_VOLATILITY_FUND_SHARE";
+const MODULE_NAME = "acme_volatility_fund_share";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // parsePublishedShareToken
@@ -170,7 +170,7 @@ describe("Vault.parsePublishedShareToken", () => {
 describe("Vault.parseCreatedVaultId", () => {
   const VAULT_PKG = "0xbeef00";
   const VAULT_STRUCT = "Vault";
-  const SHARE_TYPE = "0xfeed::vault001_share::VAULT001_SHARE";
+  const SHARE_TYPE = "0xfeed::acme_volatility_fund_share::ACME_VOLATILITY_FUND_SHARE";
   const QUOTE_TYPE = "0xdead::dusdc::DUSDC";
 
   test("extracts vaultId when objectType is Vault<P, Q>", () => {
@@ -266,7 +266,7 @@ describe("Vault.parseCreatedVaultId", () => {
 
 describe("Vault.parseCreatedVault", () => {
   const VAULT_PKG = "0xbeef00000000000000000000000000000000000000000000000000000000aa";
-  const SHARE_TYPE = "0xfeed::vault001_share::VAULT001_SHARE";
+  const SHARE_TYPE = "0xfeed::acme_volatility_fund_share::ACME_VOLATILITY_FUND_SHARE";
   const QUOTE_TYPE = "0xdead::dusdc::DUSDC";
   const PM_ID = "0xpm999";
   const STRATEGY_PKG = "0xc52c6ce37e85ed3ed702644e21e9d5d084d8535a856bc8a242c6857c03510b94";
